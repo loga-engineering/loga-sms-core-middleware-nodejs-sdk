@@ -10,6 +10,10 @@
 
 ## Features
 
+- **API V2**: `sendMessage`, `sendBatch` (up to 100 messages), `getMessage`, `searchMessages`, `getAccount`
+- **Typed errors**: `LogaSmsApiError` exposes the RFC 9457 fields (`code`, `detail`, `traceId`, `errors`, `retryAfter`)
+- **Signed webhooks**: `verifyWebhookSignature()` and `parseWebhookEvent()`
+- OAuth 2.0 token endpoint `/oauth/v2/token` with `client_secret_basic`
 - SMS sending with `QUEUED`, `INSTANT`, `TRANSACTION`, `CAMPAIGN` priorities
 - Delivery status checking by `externalRefNo` or `idempotencyKey`
 - OAuth2 client credentials authentication with automatic token refresh + 401 retry
@@ -26,6 +30,10 @@
 - [Quick Start](#quick-start)
 - [Configuration](#configuration)
 - [Usage](#usage)
+- [API V2](#api-v2)
+- [Webhooks](#webhooks)
+- [Versioning and support](#versioning-and-support)
+- [Migrating from 1.x](#migrating-from-1x)
 - [API Reference](#api-reference)
 - [Examples](#examples)
 - [Contributing](#contributing)
@@ -61,9 +69,11 @@ Configure via **environment variables** or pass options to the **constructor**.
 | `LOGA_SMS_CLIENT_SECRET` | `clientSecret` | For OAuth | — |
 | `LOGA_SMS_API_KEY` | `apiKey` | Yes | — |
 | `LOGA_SMS_BASE_URL` | `baseUrl` | No | `https://api.sms.loga-apps.com` |
+| `LOGA_SMS_TOKEN_URL` | `tokenUrl` | No | `{baseUrl}/oauth/v2/token` |
 | `LOGA_SMS_DEFAULT_SENDER_NAME` | `defaultSenderName` | No | — |
 | `LOGA_SMS_DEFAULT_CALLBACK_URL` | `defaultCallbackUrl` | No | — |
-| _(none)_ | `timeout` | No | (default 30s) |
+| `LOGA_SMS_TIMEOUT_MS` | `timeout` (ms) | No | `30000` |
+| `LOGA_SMS_MAX_RETRIES` | `maxRetries` | No | `2` |
 
 ## Usage
 
@@ -139,6 +149,96 @@ try {
 }
 ```
 
+## API V2
+
+```typescript
+import { LogaSmsApiError, LogaSmsClient, SmsPriority } from '@loga-engineering/sms-sdk';
+
+const client = new LogaSmsClient();
+
+const message = await client.sendMessage(
+  {
+    receiverAddress: '+22370000000',
+    message: 'Votre code est 482913',
+    priority: SmsPriority.INSTANT,
+    clientReference: 'ORDER-2026-00042',
+    metadata: { orderId: '42' },
+    callbackUrl: 'https://api.example.com/webhooks/sms',
+  },
+  { idempotencyKey: '6f1d7c8e-5b0a-4d2f-9a51-3c4b2e1f0a99' }, // generated when omitted
+);
+message.messageId; // same value as the V1 externalRefNo
+message.replayed;  // true when the Idempotency-Key was already used with the same payload
+
+const current = await client.getMessage(message.messageId);
+const page = await client.searchMessages({ clientReference: 'ORDER-2026-00042', status: 'SENT', size: 50 });
+const account = await client.getAccount(); // scopes, allowedPriorities, rate limits (-1 = unlimited) and usage
+
+const batch = await client.sendBatch([
+  { idempotencyKey: 'camp-12-0001', receiverAddress: '70000001', message: 'Les soldes commencent demain.' },
+  { idempotencyKey: 'camp-12-0002', receiverAddress: '70000002', message: 'Les soldes commencent demain.' },
+]);
+batch.results.filter((item) => item.problem).forEach((item) => console.warn(item.idempotencyKey, item.problem?.code));
+```
+
+### V2 errors
+
+```typescript
+try {
+  await client.sendMessage(request, { idempotencyKey });
+} catch (error) {
+  if (error instanceof LogaSmsApiError) {
+    if (error.code === 'INSUFFICIENT_BALANCE') console.warn('Rejected message', error.problem.messageId);
+    if (error.retryable) console.warn(`Retry in ${error.retryAfter ?? 1}s with the same Idempotency-Key`);
+    console.error(error.code, error.detail, error.traceId, error.errors);
+  }
+}
+```
+
+| V2 method | Endpoint | Scope |
+|---|---|---|
+| `sendMessage(request, { idempotencyKey? })` | `POST /api/smsmessaging/v2/messages` | `sms:send` |
+| `sendBatch(messages)` | `POST /api/smsmessaging/v2/messages/batch` | `sms:send` |
+| `getMessage(messageId)` | `GET /api/smsmessaging/v2/messages/{messageId}` | `sms:read` |
+| `searchMessages(search)` | `GET /api/smsmessaging/v2/messages` | `sms:read` |
+| `getAccount()` | `GET /api/smsmessaging/v2/account` | `account:read` |
+
+## Webhooks
+
+Messages sent with V2 notify their `callbackUrl` with a signed event. Verify the signature on the **raw** body:
+
+```typescript
+import express from 'express';
+import { parseWebhookEvent, verifyWebhookSignature } from '@loga-engineering/sms-sdk';
+
+app.post('/webhooks/sms', express.raw({ type: 'application/json' }), (req, res) => {
+  if (!verifyWebhookSignature(req.body, req.headers, process.env.LOGA_SMS_API_KEY!)) {
+    return res.sendStatus(401);
+  }
+  const event = parseWebhookEvent(req.body);
+  // deduplicate on event.eventId, then handle event.eventType / event.data
+  res.sendStatus(200);
+});
+```
+
+The signature is `v1=` + hex(HMAC-SHA256(key = your API key, message = `Loga-Timestamp + "." + rawBody`)). Events older than 5 minutes are rejected (`toleranceSeconds` option). Answer `410 Gone` to stop retries for an event.
+
+## Versioning and support
+
+| SDK line | API V1 | API V2 | Branch | Status |
+|---|---|---|---|---|
+| 2.x | Yes, unchanged | Yes | `main` | Active |
+| 1.x | Yes | No | `1.x` | Maintenance (bug and security fixes) |
+
+The SDK follows [Semantic Versioning](https://semver.org/). See [VERSIONING.md](VERSIONING.md) for the
+branch model, support periods, deprecation policy and release process.
+
+## Migrating from 1.x
+
+- `send()` and `checkStatus()` are unchanged.
+- The default token URL is now `{baseUrl}/oauth/v2/token` (credentials sent with HTTP Basic). Set `tokenUrl` to a URL ending with `/oauth/v1/token` to keep the 1.x behaviour.
+- `LogaSmsApiError` extends `LogaSmsError` and is thrown for V2 problem responses; existing `instanceof LogaSmsError` checks keep working.
+
 ## API Reference
 
 ### LogaSmsClient
@@ -160,6 +260,8 @@ try {
 | `SMSSendResponse` | `{ externalRefNo, status, message }` |
 | `SmsStatusResponse` | `{ externalRefNo, status, receiverAddress, createdAt, updatedAt, message }` |
 | `LogaSmsError` | Typed error with `statusCode` and `message` |
+| `LogaSmsApiError` | V2 error with `code`, `detail`, `traceId`, `errors`, `retryAfter`, `retryable` |
+| `Message`, `SentMessage`, `MessagePage`, `BatchSendResponse`, `Account`, `WebhookEvent` | V2 resources |
 
 ## Examples
 

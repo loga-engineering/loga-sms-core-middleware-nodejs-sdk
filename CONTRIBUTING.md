@@ -12,9 +12,19 @@ Thank you for your interest in contributing! We welcome issues, feature requests
   - Minimal reproduction steps
   - Expected vs actual behavior
 
+## Which branch to target
+
+| Change | Target branch |
+|---|---|
+| New feature, fix for the current line (2.x) | `main` |
+| Fix needed in both 2.x and 1.x | `main`, then a backport pull request to `1.x` (`git cherry-pick -x`, title `[1.x] ...`) |
+| Fix for code that only exists in 1.x | `1.x` |
+
+Features are never added to `1.x`. See [VERSIONING.md](VERSIONING.md) for the full policy.
+
 ## Pull Requests
 
-1. Fork the repository and create a feature branch from `main`.
+1. Fork the repository and create a feature branch from the target branch (see below).
 2. Make your changes following the code style.
 3. Add or update tests as needed.
 4. Run the test suite: `npm test`
