@@ -227,7 +227,7 @@ The signature is `v1=` + hex(HMAC-SHA256(key = your API key, message = `Loga-Tim
 
 | SDK line | API V1 | API V2 | Branch | Status |
 |---|---|---|---|---|
-| 2.x | Yes, unchanged | Yes | `main` | Active |
+| 2.x | Yes, unchanged | Yes | `main`, `2.x` | Active |
 | 1.x | Yes | No | `1.x` | Maintenance (bug and security fixes) |
 
 The SDK follows [Semantic Versioning](https://semver.org/). See [VERSIONING.md](VERSIONING.md) for the
