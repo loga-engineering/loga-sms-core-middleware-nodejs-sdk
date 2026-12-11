@@ -1,9 +1,10 @@
-import axios, {AxiosInstance, AxiosRequestConfig} from 'axios';
+import axios, {AxiosInstance, AxiosResponse} from 'axios';
+import {DEFAULT_RETRY, RetryOptions, withRetry} from './retry';
 
 export class HttpClient {
     private readonly client: AxiosInstance;
 
-    constructor(baseURL: string, apiKey: string, timeout = 30000) {
+    constructor(baseURL: string, apiKey: string, timeout = 30000, private readonly retry: RetryOptions = DEFAULT_RETRY) {
         this.client = axios.create({
             baseURL,
             timeout,
@@ -14,25 +15,12 @@ export class HttpClient {
         });
     }
 
-    setAuthorizationHeader(token: string): void {
-        this.client.defaults.headers.common['Authorization'] = `Bearer ${token}`;
+    /** Replayed on transient errors only when replaySafe (Idempotency-Key, keyed batch). */
+    post<T>(url: string, data: unknown, headers: Record<string, string>, replaySafe = 'Idempotency-Key' in headers): Promise<AxiosResponse<T>> {
+        return withRetry(() => this.client.post<T>(url, data, {headers}), replaySafe, this.retry);
     }
 
-    removeAuthorizationHeader(): void {
-        delete this.client.defaults.headers.common['Authorization'];
-    }
-
-    async post<T>(url: string, data: unknown, extraHeaders?: Record<string, string>): Promise<T> {
-        const config: AxiosRequestConfig = {};
-        if (extraHeaders) {
-            config.headers = extraHeaders;
-        }
-        const response = await this.client.post<T>(url, data, config);
-        return response.data;
-    }
-
-    async get<T>(url: string, params?: Record<string, string>): Promise<T> {
-        const response = await this.client.get<T>(url, {params});
-        return response.data;
+    get<T>(url: string, headers: Record<string, string>, params?: Record<string, string>): Promise<AxiosResponse<T>> {
+        return withRetry(() => this.client.get<T>(url, {headers, params}), true, this.retry);
     }
 }
