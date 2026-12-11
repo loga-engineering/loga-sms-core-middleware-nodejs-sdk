@@ -23,10 +23,15 @@ jobs:
         id: dist-tag
         run: |
           TAG="${{ steps.version.outputs.VERSION }}"
+          MAJOR="${TAG%%.*}"
+          LATEST=$(npm view @loga-engineering/sms-sdk dist-tags.latest 2>/dev/null || echo "0.0.0")
+          LATEST_MAJOR="${LATEST%%.*}"
           if [[ "$TAG" == *"beta"* ]]; then
             echo "DIST_TAG=beta" >> "$GITHUB_OUTPUT"
           elif [[ "$TAG" == *"rc"* ]]; then
             echo "DIST_TAG=rc" >> "$GITHUB_OUTPUT"
+          elif [[ "$MAJOR" -lt "$LATEST_MAJOR" ]]; then
+            echo "DIST_TAG=v${MAJOR}-lts" >> "$GITHUB_OUTPUT"
           else
             echo "DIST_TAG=latest" >> "$GITHUB_OUTPUT"
           fi
@@ -37,7 +42,7 @@ jobs:
           TAG_VER="${{ steps.version.outputs.VERSION }}"
           if [ "$PKG_VER" != "$TAG_VER" ]; then
             echo "Mismatch: package.json ($PKG_VER) vs git tag ($TAG_VER)"
-            npm version "$TAG_VER" --no-git-tag-version
+            exit 1
           fi
 
       - run: npm ci
